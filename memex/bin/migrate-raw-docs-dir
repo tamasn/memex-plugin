@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# One-shot migration: rename the raw-document store from `.raw-docs/` to `raw-docs/`.
+#
+# Why: vault-style browsers and most file managers hide dot-directories outright,
+# which made the store invisible to the human half of the knowledge base. The
+# store holds ordinary local content, not config, so it should not be hidden;
+# gitignoring is what keeps it out of version control, not the leading dot.
+#
+# Safe to run repeatedly: if the store is already at `raw-docs/` (and no legacy
+# `.raw-docs/` remains) it exits 0 without touching anything. That makes it
+# usable as the "fix it if it's in the wrong place" step in the repo protocol.
+#
+# Steps (in order, per the migration contract):
+#   1. bisync the OLD path so local and remote are reconciled before the move
+#   2. `mv .raw-docs raw-docs`
+#   3. drop the now-stale path-encoded bisync listings and re-baseline with an
+#      explicit --resync (rclone names its .lst files after the endpoint paths,
+#      so the old baseline can never match the new local path)
+#
+# The remote path is unaffected: sync-raw-docs derives it from the repo's
+# directory name (<remote>/<repo>), not from the local store's name. So the
+# --resync is a cheap union re-listing, not a re-upload.
+set -euo pipefail
+
+OLD_DIR=".raw-docs"
+NEW_DIR="raw-docs"
+
+die() { echo "migrate-raw-docs-dir: $*" >&2; exit 1; }
+say() { echo "migrate-raw-docs-dir: $*" >&2; }
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+  || die "not inside a git repository"
+bin_dir="$(cd "$(dirname "$0")" && pwd)"
+sync="$bin_dir/sync-raw-docs"
+[ -x "$sync" ] || die "helper not found or not executable: $sync"
+
+old_path="$repo_root/$OLD_DIR"
+new_path="$repo_root/$NEW_DIR"
+
+# --- preconditions --------------------------------------------------------
+if [ ! -d "$old_path" ]; then
+  if [ -d "$new_path" ]; then
+    say "already migrated ($NEW_DIR/ present, no legacy $OLD_DIR/) — nothing to do"
+    exit 0
+  fi
+  say "no raw-document store here (neither $OLD_DIR/ nor $NEW_DIR/) — nothing to do"
+  exit 0
+fi
+if [ -d "$new_path" ]; then
+  die "BOTH $OLD_DIR/ and $NEW_DIR/ exist — refusing to guess. Merge them by hand, then re-run."
+fi
+
+# --- 1. reconcile the old path before moving it ---------------------------
+say "step 1/3: reconciling $OLD_DIR/ with the remote before the move"
+set +e
+"$sync" "$OLD_DIR"
+rc=$?
+set -e
+case "$rc" in
+  0) ;;
+  3) say "WARNING: sync is not configured on this machine — skipping sync and re-baseline; the rename still proceeds" ;;
+  *) die "pre-move sync failed (exit $rc) — NOT renaming. Resolve the sync error first." ;;
+esac
+
+# --- 2. rename ------------------------------------------------------------
+say "step 2/3: mv $OLD_DIR -> $NEW_DIR"
+mv "$old_path" "$new_path"
+
+# Machine-local config lives in .memex/local/raw-docs.env (hidden, per clone); the
+# sync helper's migrate-local step (run in step 1) already moved any $OLD_DIR.env.
+
+[ "$rc" = 3 ] && { say "done (rename only — configure sync, then run: .memex/bin/sync-raw-docs)"; exit 0; }
+
+# --- 3. re-baseline -------------------------------------------------------
+# rclone bisync encodes both endpoint paths into its listing filenames, so the
+# listings for the old local path are dead weight and would also make
+# sync-raw-docs' "do I have a baseline?" probe succeed spuriously.
+state_dir="$repo_root/.memex/local/sync-raw-docs"
+if [ -d "$state_dir" ]; then
+  stale=0
+  for f in "$state_dir"/*"$OLD_DIR"*; do
+    [ -e "$f" ] || continue
+    rm -f "$f"
+    stale=$((stale + 1))
+  done
+  [ "$stale" -gt 0 ] && say "removed $stale stale listing file(s) for the old path from $state_dir"
+fi
+
+say "step 3/3: re-baselining bisync for $NEW_DIR/ (--resync: union, local wins)"
+"$sync" "$NEW_DIR" --resync
+
+say "done — store is now at $NEW_DIR/"

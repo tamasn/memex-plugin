@@ -1,0 +1,75 @@
+{
+  "$comment": "Canonical memex hook wiring. memex-upgrade MERGES this into the spoke's committed .claude/settings.json: for each event it adds any entry whose command is not already present (compared after normalizing ${VAR} to $VAR and whitespace; a match is replaced in place with this spelling), never removing the spoke's own. Guards are copies of the memex plugin's guards/ scripts, refreshed on every upgrade. Every command goes through .memex/hooks/run, which puts the usual install locations on PATH (GUI-launched harnesses lack the login PATH).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" session-start",
+            "timeout": 40
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" prompt-submit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Write|NotebookEdit|Grep|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" pre-tool",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" guard git-safety.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" guard spawn-git-guard.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" guard spawn-depth-guard.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR}/.memex/hooks/run\" stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

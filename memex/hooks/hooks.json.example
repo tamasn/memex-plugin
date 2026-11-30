@@ -1,0 +1,17 @@
+{
+  "$comment": "Per-spoke hook settings (committed at .memex/hooks.json). Every key is optional; omitted keys take the canonical defaults in memex_hooks.py.",
+  "routing_record": ".memex/routing-log.jsonl",
+  "register_dir": "conversation-register/assets/",
+  "non_node_dirs": [
+    "conversation-register",
+    "repo-skills",
+    "raw-docs",
+    "private-docs"
+  ],
+  "index_check": null,
+  "extra_codes": [],
+  "pull_stale_minutes": 30,
+  "raw_docs_remote": null,
+  "active_context_glob": null,
+  "active_dates_field": "active_dates"
+}

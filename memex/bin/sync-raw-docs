@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Per-machine, provider-agnostic raw-document sync for memex repos.
+#
+# Reference implementation. A spoke that adopts the raw-document store commits a
+# copy of this at <repo>/.memex/bin/sync-raw-docs and invokes it in place; the
+# repo names no provider, secret, or binary path.
+#
+# Keeps a gitignored `raw-docs/` directory inside the current repo in sync with
+# a cloud remote via `rclone bisync` (bidirectional). The repo knows nothing
+# about the provider: the remote name lives only in this clone's gitignored
+# .memex/local/raw-docs.env, so swapping backends (Proton, Drive, B2, ...) is a
+# per-clone edit with zero repo changes. rclone itself is found automatically.
+#
+# Bidirectional + stateful: creates AND deletes propagate BOTH ways. Prior
+# listings live in this clone's .memex/local/sync-raw-docs/ so bisync can
+# tell a real delete from a never-seen file. Conflicts (both sides changed since
+# the last run) are preserved as ..path1/..path2 copies, never silently dropped.
+# A >50% delete on either side aborts (rclone --max-delete default) unless you
+# pass --force. Single-writer-at-a-time is still the assumption — run it from one
+# machine at a time to avoid conflict copies.
+#
+# Usage:  sync-raw-docs [sync] [local-dir] [extra rclone args...]
+#         sync-raw-docs migrate-local
+#           sync       = reconcile local <-> remote (default action)
+#           migrate-local = move legacy machine-level config/baseline into
+#                        .memex/local/ (idempotent; the SessionStart hook runs it)
+#           local-dir  = defaults to "raw-docs" (resolved against the repo root)
+#           --resync   = (extra arg) force-reseed the baseline: a UNION with no
+#                        deletions, local (path1) winning conflicts. Auto-run on
+#                        the first sync (or if the baseline is missing).
+#
+# Config (<repo>/.memex/local/raw-docs.env, per clone, gitignored):
+#           RCLONE_REMOTE   required, e.g. "myremote:claude-docs"
+#           RCLONE_BIN      optional; only when rclone is in none of the usual places
+#           RCLONE_SYNC_ARGS optional, backend compare strategy (see below)
+#         Legacy locations (~/.claude/raw-docs.env, <repo>/.raw-docs.env) are read
+#         only while the new file is absent; migrate-local copies them over.
+#
+# Remote subpath is the repo's directory name, so <remote>/<repo> is used
+# automatically (a repo dir `foo` -> <remote>/foo); a second repo needs no
+# extra config.
+#
+# Exits non-zero with a clear "not configured" message when this machine has no
+# rclone / no remote set, so the agent surfaces it instead of silently skipping.
+set -euo pipefail
+
+die() { echo "sync-raw-docs: $*" >&2; exit 1; }
+not_configured() {
+  echo "sync-raw-docs: raw-docs sync is NOT configured on this machine ($*)." >&2
+  echo "  -> install rclone and create .memex/local/raw-docs.env (RCLONE_REMOTE=...)." >&2
+  echo "  -> until then, do NOT assume raw documents are absent; ask the user." >&2
+  exit 3
+}
+
+# --- parse action + local-dir --------------------------------------------
+action=sync
+case "${1:-}" in
+  sync) shift ;;
+  migrate-local) action=migrate-local; shift ;;
+esac
+case "${1:-}" in
+  pull|push) die "one-way pull/push were replaced by bidirectional 'sync' (bisync). Use: sync-raw-docs [sync] [local-dir] [--resync]" ;;
+esac
+local_dir="raw-docs"
+default_dir="$local_dir"
+# A leading non-flag positional is the local-dir; a flag belongs to extra_args.
+if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then local_dir="$1"; shift; fi
+extra_args=("$@")   # note: expanded bash-3.2-safe below (macOS ships bash 3.2)
+
+# --- locate repo (needed to find the per-repo config below) ---------------
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+  || die "not inside a git repository (run from within the repo whose raw-docs store to sync)"
+
+# --- per-clone machine-local dir (self-ignoring, so no .gitignore edit) ---
+local_dir_path="$repo_root/.memex/local"
+mkdir -p "$local_dir_path"
+[ -f "$local_dir_path/.gitignore" ] || printf '*\n' > "$local_dir_path/.gitignore"
+config_file="$local_dir_path/raw-docs.env"
+legacy_machine="${HOME}/.claude/raw-docs.env"
+legacy_repo="${repo_root}/.raw-docs.env"
+state_dir="$local_dir_path/sync-raw-docs"
+legacy_state="${HOME}/.cache/sync-raw-docs/$(basename "$repo_root")"
+
+# --- resolve rclone binary (no PATH reliance: GUI-launched apps lack it) ---
+resolve_rclone() {
+  if [ -n "${RCLONE_BIN:-}" ] && [ -x "$RCLONE_BIN" ]; then echo "$RCLONE_BIN"; return 0; fi
+  if command -v rclone >/dev/null 2>&1; then command -v rclone; return 0; fi
+  for c in /opt/homebrew/bin/rclone /usr/local/bin/rclone /usr/bin/rclone \
+           "${HOME}/.local/bin/rclone" /home/linuxbrew/.linuxbrew/bin/rclone \
+           "${HOME}/.nix-profile/bin/rclone" /run/current-system/sw/bin/rclone /snap/bin/rclone; do
+    [ -x "$c" ] && { echo "$c"; return 0; }
+  done
+  return 1
+}
+
+# --- migrate-local: legacy machine-level files -> this clone's .memex/local/ ---
+# Copies, never deletes, the machine-wide file: other memex repos on this machine
+# may still read it until they are upgraded. The per-repo legacy file is moved.
+migrate_local() {
+  if [ ! -f "$config_file" ] && { [ -f "$legacy_machine" ] || [ -f "$legacy_repo" ]; }; then
+    (
+      unset RCLONE_REMOTE RCLONE_BIN RCLONE_SYNC_ARGS
+      for f in "$legacy_machine" "$legacy_repo"; do
+        # shellcheck disable=SC1090
+        [ -f "$f" ] && . "$f"
+      done
+      {
+        echo "# Per-clone raw-docs config (gitignored). Migrated from legacy locations."
+        [ -n "${RCLONE_REMOTE:-}" ] && echo "RCLONE_REMOTE=${RCLONE_REMOTE}"
+        [ -n "${RCLONE_SYNC_ARGS:-}" ] && echo "RCLONE_SYNC_ARGS=\"${RCLONE_SYNC_ARGS}\""
+        saved_bin="${RCLONE_BIN:-}"; RCLONE_BIN=""
+        if [ -n "$saved_bin" ] && ! resolve_rclone >/dev/null; then echo "RCLONE_BIN=${saved_bin}"; fi
+      } > "$config_file"
+    )
+    [ -f "$legacy_repo" ] && rm -f "$legacy_repo"
+    echo "sync-raw-docs: moved raw-docs config into .memex/local/raw-docs.env" >&2
+    [ -f "$legacy_machine" ] && echo "sync-raw-docs: $legacy_machine left in place for other repos; delete it once every memex repo on this machine is upgraded" >&2
+  fi
+  if [ ! -d "$state_dir" ] && [ -d "$legacy_state" ]; then
+    cp -R "$legacy_state" "$state_dir"
+    echo "sync-raw-docs: copied the bisync baseline into .memex/local/sync-raw-docs/" >&2
+  fi
+  return 0
+}
+migrate_local
+[ "$action" = "migrate-local" ] && exit 0
+
+# --- config: this clone's file; legacy locations only while it is absent ---
+if [ -f "$config_file" ]; then
+  # shellcheck disable=SC1090
+  . "$config_file"
+else
+  for env_file in "$legacy_machine" "$legacy_repo"; do
+    # shellcheck disable=SC1090
+    [ -f "$env_file" ] && . "$env_file"
+  done
+fi
+
+RCLONE="$(resolve_rclone)" || not_configured "rclone binary not found"
+# Distro packages lag (Debian stable ships 1.60): probe for the bisync flags used below rather
+# than trusting a version number, and stop with the fix instead of rclone's bare flag error.
+if ! "$RCLONE" bisync --help 2>/dev/null | grep -q -- '--resilient'; then
+  not_configured "rclone at $RCLONE ($("$RCLONE" version 2>/dev/null | head -1)) is too old: bisync lacks --resilient/--recover. Install the current release from https://rclone.org/install/"
+fi
+[ -n "${RCLONE_REMOTE:-}" ] || not_configured "RCLONE_REMOTE unset"
+# An rclone remote reference needs a colon (e.g. "myremote:"); without it rclone
+# treats the value as a LOCAL path and silently syncs to the wrong place.
+case "$RCLONE_REMOTE" in
+  /*) ;;                                  # absolute local path is allowed
+  *:* ) ;;                                # has a remote colon, good
+  *) die "RCLONE_REMOTE='$RCLONE_REMOTE' looks like a bare name — did you mean '${RCLONE_REMOTE}:'? (a remote needs a trailing colon)" ;;
+esac
+
+# --- legacy layout guard ---------------------------------------------------
+# The store used to be the dot-directory `.raw-docs/` (hidden in vault-style
+# browsers and file managers). Never silently create an empty `raw-docs/` beside it:
+# that would split the store and hand bisync an empty Path1.
+if [ "$local_dir" = "$default_dir" ] && [ ! -d "$repo_root/$default_dir" ] && [ -d "$repo_root/.raw-docs" ]; then
+  die "found the legacy '.raw-docs/' store but no '$default_dir/'. Run: .memex/bin/migrate-raw-docs-dir"
+fi
+
+# --- resolve paths --------------------------------------------------------
+case "$local_dir" in
+  /*) local_path="$local_dir" ;;
+  *)  local_path="$repo_root/$local_dir" ;;
+esac
+subpath="$(basename "$repo_root")"
+remote_path="${RCLONE_REMOTE%/}/$subpath"
+
+mkdir -p "$local_path"
+# bisync aborts on an empty Path1 ("cannot sync to an empty directory" — a guard
+# against a not-yet-mounted source). A tracked sentinel keeps the dir non-empty
+# so removing the last real file still propagates the delete instead of aborting.
+[ -e "$local_path/.keep" ] || : > "$local_path/.keep"
+# bisync aborts if either endpoint's root is missing. Local root is made above;
+# ensure the remote root exists too (idempotent, crypt-safe).
+"$RCLONE" mkdir "$remote_path" >/dev/null 2>&1 || true
+
+# Comparison strategy is a per-machine/backend concern via RCLONE_SYNC_ARGS:
+#   - object storage (S3/B2/R2), with OR without a crypt overlay: leave empty ->
+#     rclone default (size + modtime), which is correct there.
+#   - a backend WITHOUT modtimes that is NOT crypt-wrapped (e.g. bare Proton):
+#     set RCLONE_SYNC_ARGS="--checksum".
+# NEVER use --checksum over a crypt remote: crypt cannot expose usable checksums
+# (use `rclone cryptcheck` for integrity instead).
+sync_args=()
+[ -n "${RCLONE_SYNC_ARGS:-}" ] && read -r -a sync_args <<< "$RCLONE_SYNC_ARGS"
+
+# Per-clone bisync state (prior listings, in .memex/local/). Its presence is how
+# we tell a first run from a steady-state run; wiping it forces a fresh --resync.
+mkdir -p "$state_dir"
+# --resilient/--recover let an automated run self-heal from an interrupted prior
+# run instead of demanding a manual --resync.
+bisync_flags=( --workdir "$state_dir" --resilient --recover )
+
+# First sync (or a lost baseline) has no listings; bisync refuses to run deltas
+# until a --resync seeds one. --resync is a UNION (no deletions) with local
+# (path1) winning conflicts, so seeding it automatically is safe. Skip the auto
+# path if the caller already passed --resync.
+want_resync=1
+for a in ${extra_args[@]+"${extra_args[@]}"}; do
+  [ "$a" = "--resync" ] && want_resync=0
+done
+resync=()
+if [ "$want_resync" = 1 ] && ! ls "$state_dir"/*.lst >/dev/null 2>&1; then
+  echo "sync-raw-docs: no baseline for '${subpath}' yet -> seeding with --resync (union; local wins conflicts)" >&2
+  resync=( --resync )
+fi
+
+echo "sync-raw-docs: bisync  $local_path  <->  $remote_path" >&2
+# ${arr[@]+"${arr[@]}"} guards empty arrays under `set -u` on bash 3.2 (macOS).
+exec "$RCLONE" bisync "$local_path" "$remote_path" \
+  "${bisync_flags[@]}" \
+  ${resync[@]+"${resync[@]}"} \
+  ${sync_args[@]+"${sync_args[@]}"} \
+  ${extra_args[@]+"${extra_args[@]}"}

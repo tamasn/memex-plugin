@@ -1,0 +1,47 @@
+#!/bin/sh
+# Launcher for every memex hook: makes the usual install locations visible before running
+# anything, because GUI-launched harnesses (the macOS desktop app) do not load the login PATH,
+# so a package-manager python3 or jq would otherwise be invisible and the hooks would fail
+# silently. Covers Homebrew (macOS and Linux), /usr/local, ~/.local, snap and Nix.
+#   run <memex_hooks.py subcommand>     e.g. run session-start
+#   run guard <script>                  e.g. run guard git-safety.sh
+PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin:/usr/bin:/bin:$PATH"
+export PATH
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ "${1:-}" = "guard" ]; then
+  script="$here/guards/${2:-}"
+  [ -f "$script" ] || exit 0
+  shift 2
+  exec "$script" "$@"
+fi
+
+install_hint() {
+  if [ "$(uname -s)" = "Darwin" ]; then echo "xcode-select --install (or brew install python)"
+  elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt-get install -y python3"
+  elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install -y python3"
+  elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed python"
+  elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install -y python3"
+  elif command -v apk >/dev/null 2>&1; then echo "sudo apk add python3"
+  elif command -v nix-env >/dev/null 2>&1; then echo "nix-env -iA nixpkgs.python3"
+  else echo "install python3 (3.7 or newer) with the system package manager"; fi
+}
+
+py=$(command -v python3 2>/dev/null)
+problem=""
+if [ -z "$py" ]; then
+  problem="python3 not found"
+elif ! "$py" -c 'import sys; sys.exit(sys.version_info < (3, 7))' 2>/dev/null; then
+  problem="python3 at $py is older than 3.7"
+fi
+if [ -n "$problem" ]; then
+  if [ "${1:-}" = "session-start" ]; then
+    echo "MEMEX SETUP PROBLEM: $problem, so NONE of the memex hooks are enforced on this machine"
+    echo "(no pull, no read gate, no end-of-turn or commit checks). Fix: $(install_hint), then"
+    echo "start a new session."
+  elif [ "${1:-}" = "pre-commit" ]; then
+    echo "memex pre-commit: $problem, checks SKIPPED for this commit" >&2
+  fi
+  exit 0
+fi
+exec "$py" "$here/memex_hooks.py" "$@"

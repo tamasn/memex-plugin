@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Memex pre-commit checks; activated per clone by the SessionStart hook (core.hooksPath).
+root="$(git rev-parse --show-toplevel)" || exit 0
+exec sh "$root/.memex/hooks/run" pre-commit

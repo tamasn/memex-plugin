@@ -1,0 +1,7 @@
+{
+  "name": "memex",
+  "version": "0.1.0",
+  "description": "A personal knowledge-base pattern for Claude Code: bootstrap, audit, upgrade and generalize memex instances.",
+  "author": { "name": "tamasn" },
+  "license": "MIT"
+}
