@@ -466,5 +466,88 @@ class TestPreCommit(Base):
         self.assertEqual(r.returncode, 1)
 
 
+
+class TestSyncHelperArgs(Base):
+    def run_helper(self, *args):
+        add_sync_helper(self, self.repo)
+        env = {k: v for k, v in self.env.items() if not k.startswith("RCLONE_")}
+        return sh(["bash", ".memex/bin/sync-raw-docs"] + list(args), self.repo, env)
+
+    def test_unknown_verb_is_refused_before_any_side_effect(self):
+        for args in (["status"], ["sync", "status"], [str(self.tmp / "nowhere")], [""]):
+            r = self.run_helper(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("neither a verb", r.stderr)
+            self.assertFalse((self.repo / "status").exists())
+            self.assertFalse((self.repo / ".memex/local").exists())
+
+    def test_existing_dir_is_still_a_local_dir(self):
+        (self.repo / "docs").mkdir()
+        r = self.run_helper("docs")
+        # Parsing passed: it stops at the missing configuration, not at the argument.
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("NOT configured", r.stderr)
+
+    def test_migrate_local_still_runs(self):
+        r = self.run_helper("migrate-local")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class TestBytecode(Base):
+    def test_route_log_bytecode_never_shows_as_a_change(self):
+        ignore = HOOK.parent / ".gitignore"
+        if not ignore.exists():
+            self.skipTest("no .memex/hooks/.gitignore: this spoke has not adopted 3.5.0")
+        helper = HOOK.parents[1] / "bin" / "route-log"
+        if not helper.exists():
+            self.skipTest("no .memex/bin/route-log in this spoke")
+        (self.repo / ".memex/bin").mkdir(parents=True)
+        shutil.copy(helper, self.repo / ".memex/bin/route-log")
+        hooks = self.repo / ".memex/hooks"
+        hooks.mkdir(parents=True)
+        for name in ("memex_hooks.py", ".gitignore"):
+            shutil.copy(HOOK.parent / name, hooks / name)
+        self.commit("hooks")
+        env = {k: v for k, v in self.env.items()
+               if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+        line = json.dumps({"session_id": "s3", "topic_text": "t", "matched_nodes": [],
+                           "chosen_nodes": ["food"], "expansion": [], "notes": ""})
+        r = sh([sys.executable, ".memex/bin/route-log"], self.repo, env, line)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((hooks / "__pycache__").is_dir())  # the write this guards against happened
+        status = sh(["git", "status", "--porcelain", "--untracked-files=all"], self.repo).stdout
+        self.assertEqual(status.split(), ["M", LOG])
+
+
+class TestSeededRegister(Base):
+    SEED = HOOK.parents[1] / "nodes" / "conversation-register"
+
+    def test_seed_sits_at_the_default_register_dir_and_its_log_shape_is_listed(self):
+        if not self.SEED.is_dir():
+            self.skipTest("no canonical nodes/: running inside a spoke")
+        default = json.loads((HOOK.parent / "hooks.json.example").read_text())["register_dir"]
+        self.assertEqual(default, "conversation-register/assets/")
+        self.assertTrue((self.SEED / "assets/.keep").exists())
+        self.assertTrue((self.SEED / "memory/README.md").exists())
+        doc = (self.SEED / "CLAUDE.md").read_text()
+        self.assertIn(default, doc)
+        shape = re.search(r"```yaml\n(---\n.*?---\n)```", doc, re.S).group(1)
+        log = shape.replace("<one line naming the thread of work>", "seeded shape") \
+                   .replace("active | closed", "active")
+        self.write(default + "2026-01-02-seeded.md", log)
+        r = self.hook("session-start", {})
+        self.assertIn("2026-01-02-seeded.md", r.stdout)
+        self.assertIn("seeded shape", r.stdout)
+
+    def test_seed_passes_the_node_check_when_not_exempt(self):
+        if not self.SEED.is_dir():
+            self.skipTest("no canonical nodes/: running inside a spoke")
+        self.write(".memex/hooks.json", json.dumps({"non_node_dirs": ["repo-skills"]}))
+        shutil.copytree(self.SEED, self.repo / "conversation-register", dirs_exist_ok=True)
+        sh(["git", "add", "-A"], self.repo)
+        r = sh([sys.executable, str(HOOK), "pre-commit"], self.repo, self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -23,6 +23,54 @@ rejected.
 
 ---
 
+## D39 — Upgrade-run fixes: hook bytecode stays out of commits, the continuity register is seeded, `sync-raw-docs` refuses an unknown verb
+*2026-12-07 · accepted · completes D34 (seeds the register it enforces); refines D38 and D24*
+
+Upgrading a spoke from 2.7.0 to 3.4.0 exposed three defects in what the pattern seeds.
+
+1. **Bytecode was committed.** `route-log` (D38) loads `memex_hooks.py` as a module, and the hook
+   tests import it. Python caches bytecode for an imported module, though not for a script it runs
+   directly, which is how the hooks run. So `.memex/hooks/__pycache__/` appeared, nothing ignored
+   it, and the spoke committed it.
+2. **The register was enforced but never created.** D34's end-of-turn hook blocks a turn that
+   touches no log under `register_dir`, yet neither bootstrap nor any upgrade step created the
+   register. A spoke that never had one was blocked on every turn until it built a node by hand.
+3. **`sync-raw-docs` took an unknown verb as its local directory.** Any leading non-flag
+   argument was the directory to sync, so `sync-raw-docs status` created `status/` and started a
+   bisync of it against the remote.
+
+**Decision:**
+1. A canonical `memex/hooks/.gitignore` holding `__pycache__/` is seeded with the hooks, so the
+   hooks folder ignores its own bytecode, as `.memex/local/` ignores itself.
+2. The register ships as a canonical seeded node, `memex/nodes/conversation-register/`: a method
+   node whose logs are `assets/YYYY-MM-DD-<topic-slug>.md`, with `topic:` and
+   `status: active | closed` frontmatter and entries stamped `[HH:MM <zone>]` and tagged fact,
+   decision or open. Bootstrap seeds it and its row in the template's node index. A standing step
+   on the 3.0.0 entry seeds whatever part of it is missing at the default `register_dir`, never
+   overwriting, so every spoke on 3.x gets it on its next upgrade run whether or not it adopts
+   this version. For another `register_dir` the step asks the user.
+3. An explicit local-dir argument must be a non-empty string naming an existing directory.
+   Otherwise the helper stops before any side effect and names its verbs.
+
+Review of this change found that bootstrap never seeded `.memex/bin/route-log`, which D38 added
+and the read gate names; bootstrap now seeds it too.
+
+**Why:** an enforcement step must ship what it requires, or it blocks instead of guiding. The
+ignore file lives where the cause lives, so it covers any later importer and leaves the spoke's
+own root `.gitignore` alone. The register seed is a standing step on the MAJOR that introduced the
+enforcement, because an optional step would leave a spoke that declines it blocked on every turn.
+
+**Observed in:** a spoke upgraded from 2.7.0 to 3.4.0 on 2026-12-06. It committed the bytecode
+and then untracked it, hand-built its register node (the shape above), and was left with an empty
+`status/` after the mistyped verb.
+
+**Rejected:** (a) *`PYTHONDONTWRITEBYTECODE` in the hook launcher* — the launcher runs the script
+directly, which never writes bytecode, so it fixes nothing; (b) *a `__pycache__/` line in the
+root `.gitignore`* — edits a file the spoke owns, for a cause confined to one folder; (c)
+*`sys.dont_write_bytecode` in each importer* — every future importer would have to remember it;
+(d) *seeding the register only in an optional step of this version* — a spoke that declines it
+stays blocked; (e) *a new MAJOR* — nothing in an existing spoke breaks.
+
 ## D38 — The hooks supply the clock, and a helper writes the routing line
 *2026-11-24 · accepted · refines D34, D35*
 

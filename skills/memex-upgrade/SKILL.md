@@ -51,10 +51,12 @@ them on another. Run this step even when `FROM == TO`:
 A **standing step** is an upgrade step its entry marks "Repeat this step on every future upgrade
 run" (MIGRATIONS.md, "Standing steps"), such as 3.0.0's guard refresh. For every entry the spoke
 already has — each MAJOR at or below `FROM`, and each adopted MINOR — run its standing steps now,
-in ascending version order. Skip an entry's standing steps when the spoke lacks what they refresh
-(for 3.0.0: no `.memex/hooks/guards/`). Entries above `FROM` run theirs in Step 6 or 7. A
-standing step is safe to run unconditionally by definition, so it needs no go-ahead; report every
-committed file it changed, and Step 9 commits them.
+in ascending version order. Skip a standing step when the spoke lacks what it refreshes (for
+3.0.0 step 2: no `.memex/hooks/guards/`); a step that states its own condition, such as 3.0.0
+step 4a, follows that condition instead. Entries above `FROM` run theirs in Step 6 or 7. A
+standing step is safe to run unconditionally by definition, so it needs no go-ahead for what it
+does, though it may ask the user a question; report every committed file it changed, and Step 9
+commits them.
 
 ### Step 4 — Collect pending migrations
 If `FROM == TO` and Step 3 changed nothing, report "already current" and stop. If `FROM == TO`

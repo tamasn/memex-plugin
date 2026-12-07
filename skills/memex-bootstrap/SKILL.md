@@ -1,6 +1,6 @@
 ---
 name: memex-bootstrap
-description: Seed a new memex repository (a "spoke") from the canonical pattern hub. Copies ARCHITECTURE.md + root CLAUDE.md from the canonical templates, writes infra invariants (.gitignore, .claude/settings, skills symlink, repo-skills/), seeds the enforcement hooks, guards and git pre-commit check, and stamps .memex/version. Pattern-docs-only — creates no domain nodes. Idempotent: re-running audits each item. Successor to setup-mind-graph.
+description: Seed a new memex repository (a "spoke") from the canonical pattern hub. Copies ARCHITECTURE.md + root CLAUDE.md from the canonical templates, writes infra invariants (.gitignore, .claude/settings, skills symlink, repo-skills/), seeds the enforcement hooks, guards and git pre-commit check and the continuity-register node they require, and stamps .memex/version. Creates no domain nodes. Idempotent: re-running audits each item. Successor to setup-mind-graph.
 disable-model-invocation: true
 user-invocable: true
 model: sonnet
@@ -32,8 +32,10 @@ number, not a pointer to the hub.
 | `memex/CLAUDE-template.md` | `CLAUDE.md` (root) |
 | `memex/VERSION` | `.memex/version` (verbatim string) |
 | `memex/skills/<name>/` | `repo-skills/<name>/` (canonical seeded skills) |
-| `memex/hooks/memex_hooks.py`, `memex/hooks/run`, `memex/hooks/tests/test_memex_hooks.py` | `.memex/hooks/` (same names) |
+| `memex/hooks/memex_hooks.py`, `memex/hooks/run`, `memex/hooks/.gitignore`, `memex/hooks/tests/test_memex_hooks.py` | `.memex/hooks/` (same names) |
+| `memex/nodes/conversation-register/` | `conversation-register/` |
 | `memex/git-hooks/pre-commit` | `.memex/git-hooks/pre-commit` |
+| `memex/bin/route-log` | `.memex/bin/route-log` |
 | `guards/*.sh` (plugin root, beside `memex/`) | `.memex/hooks/guards/` |
 | `memex/hooks/hooks.json.example` | `.memex/hooks.json` (without `$comment`) |
 | `memex/hooks/settings-hooks.json` | the `hooks` object of `.claude/settings.json` |
@@ -53,8 +55,8 @@ first. This skill only operates inside a git repository.
 
 ### Step 2 — Resolve canonical dir
 `CANON="${CLAUDE_SKILL_DIR}/../../memex"`. Verify `$CANON/VERSION`, `$CANON/ARCHITECTURE-template.md`,
-`$CANON/CLAUDE-template.md`, `$CANON/MIGRATIONS.md`, `$CANON/hooks/`, `$CANON/git-hooks/` and
-`$CANON/../guards/` exist. If not, stop — the memex plugin install is incomplete.
+`$CANON/CLAUDE-template.md`, `$CANON/MIGRATIONS.md`, `$CANON/hooks/`, `$CANON/git-hooks/`,
+`$CANON/bin/route-log`, `$CANON/nodes/conversation-register/` and `$CANON/../guards/` exist. If not, stop — the memex plugin install is incomplete.
 
 ### Step 3 — ARCHITECTURE.md
 If it exists: note it, skip (the spoke may have a customized copy). If missing: copy
@@ -63,8 +65,9 @@ placeholders as the repo grows; the mechanics are pattern-governed and re-synced
 
 ### Step 4 — Root CLAUDE.md
 If it exists: note it, skip (it may hold a curated node index). If missing: copy
-`$CANON/CLAUDE-template.md` → `CLAUDE.md`. Tell the user the node index is empty and the conduct
-floor is in place; fill Purpose and grow the index as nodes are added.
+`$CANON/CLAUDE-template.md` → `CLAUDE.md`. Tell the user the conduct floor is in
+place; fill Purpose and grow the index as nodes are added. The index starts with
+one row, the continuity register seeded in Step 10.
 
 ### Step 5 — .gitignore
 Two invariants every memex needs: `*/.env` and `.claude/settings.local.json`.
@@ -116,10 +119,12 @@ report the divergence and ask (a spoke may legitimately have specialized its cop
 
 ### Step 10 — Enforcement hooks
 The session protocol is enforced by hooks that live in the spoke (canonical `DESIGN.md`,
-"Mechanical enforcement"; `DECISIONS.md` D34). Apply `MIGRATIONS.md` 3.0.0 upgrade steps 1–4 to
-the spoke: the hook script, launcher, tests and git pre-commit check into `.memex/`, the plugin's
-guards into `.memex/hooks/guards/`, `.memex/hooks.json` from the example, and an empty routing
-record. The settings wiring is Step 6.
+"Mechanical enforcement"; `DECISIONS.md` D34). Apply `MIGRATIONS.md` 3.0.0 upgrade steps 1–4a to
+the spoke: the hook script, launcher, ignore file, tests and git pre-commit check into `.memex/`,
+the plugin's guards into `.memex/hooks/guards/`, `.memex/hooks.json` from the example, an empty
+routing record, and the continuity-register node the end-of-turn hook requires (step 4a;
+`DECISIONS.md` D39). Also copy `$CANON/bin/route-log` → `.memex/bin/route-log` (`chmod 755`),
+the helper that writes the routing line (`MIGRATIONS.md` 3.4.0). The settings wiring is Step 6.
 
 Then, from the spoke root:
 1. Run `python3 .memex/hooks/tests/test_memex_hooks.py`; it must pass before continuing.
@@ -137,11 +142,14 @@ appended by `memex-upgrade` later.)
 
 ### Step 12 — Report and commit
 Print an audit table (Item | Status) for steps 3–11. Then, in the spoke, stage and commit the
-tracked files (skip `.claude/settings.local.json` — gitignored):
+tracked files (skip `.claude/settings.local.json` — gitignored; leave out `conversation-register/`
+when Step 10 seeded nothing there):
 ```
 git add ARCHITECTURE.md CLAUDE.md .gitignore .claude/settings.json .claude/skills repo-skills/ \
-  .memex/version .memex/hooks/memex_hooks.py .memex/hooks/run .memex/hooks/tests/test_memex_hooks.py \
-  .memex/hooks/guards/ .memex/git-hooks/ .memex/hooks.json \
+  .memex/version .memex/hooks/memex_hooks.py .memex/hooks/run .memex/hooks/.gitignore \
+  .memex/hooks/tests/test_memex_hooks.py .memex/hooks/guards/ .memex/git-hooks/ .memex/hooks.json \
+  .memex/bin/route-log \
+  conversation-register/ \
   <the `routing_record` path in .memex/hooks.json, else its default in .memex/hooks/memex_hooks.py>
 git commit -m "infra: bootstrap memex spoke (pattern <version>)"
 git push origin main    # only if a remote is configured

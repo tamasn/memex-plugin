@@ -176,7 +176,7 @@ install beyond one workspace-trust prompt per machine:
   a valid line to the routing record. A Bash command counts as touching nodes when its text names
   a node path; `git` commands and a lone `.memex/bin/route-log` heredoc are exempt.
 - **End of turn:** blocked while the session has no routing line, has touched no continuity-register
-  log, has uncommitted or unpushed changes of its own, or cites a bare reference code (a decision
+  log (under `register_dir`; by default the seeded `conversation-register/` node), has uncommitted or unpushed changes of its own, or cites a bare reference code (a decision
   number with no name beside it). At most three blocks per prompt, so a turn is never trapped.
 - **`git commit`:** memory topic files and the routing record are append-only; new routing lines
   must match the schema; node frontmatter must parse with existing `parent:`/`reads:`/`writes:`
@@ -200,7 +200,8 @@ fix whatever the session-start hook lists. Not automatable: that prompt, rclone'
 and commits made in a clone before its first session (run
 `git config core.hooksPath .memex/git-hooks` to cover those). Do not edit the seeded scripts here — upgrade reports divergence; change them in the hub.
 
-**`.memex/` layout.** Committed: `version`, `bin/` (helpers, including `route-log`), `hooks/`, `git-hooks/`,
+**`.memex/` layout.** Committed: `version`, `bin/` (helpers, including `route-log`), `hooks/` (it
+ignores its own Python bytecode through `hooks/.gitignore`), `git-hooks/`,
 `hooks.json`, `routing-log.jsonl`. Not committed: `local/` — per-clone, machine-local files
 (raw-docs config, sync baseline, hook session state). It ignores itself (`local/.gitignore` is
 `*`), so it needs no root `.gitignore` entry and never shows as a change.

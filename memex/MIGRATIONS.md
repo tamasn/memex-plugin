@@ -33,11 +33,48 @@ construct the spoke does not have.
 An upgrade step that ends "Repeat this step on every future upgrade run" is a **standing step**.
 `memex-upgrade` runs it when its entry is applied and again on later runs, current or not,
 for every entry the spoke already has: each MAJOR at or below the spoke's version, and each
-adopted MINOR. It skips a standing step in a spoke that lacks what the step refreshes. A standing
-step must be safe to run unconditionally (an overwrite of files a spoke never edits, for example),
-because it runs without a go-ahead.
+adopted MINOR. It skips a standing step in a spoke that lacks what the step refreshes; a step that
+states its own condition, such as 3.0.0 step 4a, follows that condition instead. A standing step
+must be safe to run unconditionally (an overwrite of files a spoke never edits, for example),
+because it needs no go-ahead for what it does, though it may ask the user a question.
 
 ## Version log
+
+### 3.5.0 — upgrade-run fixes: hook bytecode ignored, the continuity register seeded, `sync-raw-docs` refuses an unknown verb  (MINOR)
+Source: DECISIONS.md D39 · decided by the pattern's author on 2026-12-07, from a spoke's 2.7.0 →
+3.4.0 upgrade.
+
+What changed: three fixes. (1) New canonical `memex/hooks/.gitignore` (`__pycache__/`), seeded
+into `.memex/hooks/`, so the bytecode that `route-log` and the hook tests leave there never shows
+as a change. (2) New canonical seeded node `memex/nodes/conversation-register/` (`CLAUDE.md`,
+`memory/README.md`, `assets/.keep`), the continuity register the 3.0.0 end-of-turn hook requires.
+`memex-bootstrap` seeds it, `CLAUDE-template.md` lists it in the node index, and a new standing
+step on the 3.0.0 entry (step 4a) seeds whatever part is missing at the default `register_dir`,
+whether or not the spoke adopts 3.5.0. (3) `.memex/bin/sync-raw-docs` refuses a local-dir argument that is an empty string or
+names no existing directory, before any side effect. An explicit
+local directory is no longer created; the default `raw-docs` still is. New tests cover all three.
+`memex-bootstrap` also seeds `.memex/bin/route-log`, which 3.4.0 added without a bootstrap step.
+
+External dependencies: none new.
+
+Upgrade steps (memex-upgrade) — optional adoption, recommended for every spoke on 3.4.0:
+1. Copy canonical `memex/hooks/.gitignore` → `<repo>/.memex/hooks/.gitignore`. If
+   `git ls-files .memex/hooks/__pycache__` lists anything, run
+   `git rm -r -q --cached .memex/hooks/__pycache__`. Leave any `__pycache__/` line the spoke
+   already added to its root `.gitignore`.
+2. Refresh `.memex/hooks/tests/test_memex_hooks.py` from canonical, and, if the spoke has the
+   raw-document store, `.memex/bin/sync-raw-docs` (diff-and-ask as in 3.0.0 step 1). If
+   `.memex/bin/route-log` is missing (a spoke bootstrapped at 3.4.0), copy canonical
+   `memex/bin/route-log` there and `chmod 755` it.
+3. Check that 3.0.0 step 4a, a standing step, has run: with the default `register_dir`,
+   `conversation-register/` holds `CLAUDE.md` and `assets/`. If not, run that step now.
+4. Re-sync from `ARCHITECTURE-template.md`: the *Enforcement hooks* "End of turn" bullet and the
+   `.memex/` layout paragraph.
+5. Run `python3 .memex/hooks/tests/test_memex_hooks.py`; it must pass. If the spoke has the
+   raw-document store, run `.memex/bin/sync-raw-docs status` and check that it exits non-zero
+   with "neither a verb" and creates no `status/`.
+6. Record adoption in `.memex/version` as `upgrade-run-fixes (3.5.0)`, bump the version line to
+   `3.5.0`, commit and push.
 
 ### 3.4.0 — the hooks supply the clock; a helper writes the routing line  (MINOR)
 Source: DECISIONS.md D38 · generalized from the memex spoke by memex-generalize on 2026-11-24.
@@ -209,8 +246,9 @@ the guard.
 Upgrade steps (memex-upgrade) — required:
 1. Copy canonical `memex/hooks/memex_hooks.py` → `<repo>/.memex/hooks/memex_hooks.py`,
    `memex/hooks/tests/test_memex_hooks.py` → `<repo>/.memex/hooks/tests/test_memex_hooks.py`, and
-   `memex/git-hooks/pre-commit` → `<repo>/.memex/git-hooks/pre-commit`, and (since 3.1.0 the
-   settings fragment calls it) `memex/hooks/run` → `<repo>/.memex/hooks/run`; `chmod 755` the
+   `memex/git-hooks/pre-commit` → `<repo>/.memex/git-hooks/pre-commit`, (since 3.1.0 the
+   settings fragment calls it) `memex/hooks/run` → `<repo>/.memex/hooks/run`, and (since 3.5.0)
+   `memex/hooks/.gitignore` → `<repo>/.memex/hooks/.gitignore`; `chmod 755` the
    script, the launcher and the pre-commit. If a spoke copy exists and differs, show the diff and ask before replacing (a
    local trial copy is expected to be replaced; a deliberate spoke change belongs in the hub).
 2. Copy `$CANON/../guards/{git-safety.sh,spawn-git-guard.sh,spawn-depth-guard.sh}` (the memex
@@ -224,6 +262,16 @@ Upgrade steps (memex-upgrade) — required:
    `routing_record` = the spoke's existing routing log path if it already keeps one (do not move
    its history), else leave the default.
 4. If the configured routing record does not exist, create it empty.
+4a. (Since 3.5.0.) Seed the continuity register the end-of-turn hook requires. This step applies
+   to every spoke that has `.memex/hooks/memex_hooks.py`, register present or not. If
+   `register_dir` in `.memex/hooks.json` is unset or `conversation-register/assets/`, copy each
+   file of canonical `memex/nodes/conversation-register/` (`CLAUDE.md`, `memory/README.md`,
+   `assets/.keep`) to the same place under `<repo>/conversation-register/` when it is missing
+   there; never overwrite an existing file. If `CLAUDE.md` was newly copied and the root
+   `CLAUDE.md` node index has no `conversation-register/` row, add the row from
+   `CLAUDE-template.md`. If `register_dir` names another path and that directory does not exist,
+   seed nothing: report it and ask the user how to create the register there. Commit what was
+   seeded with the rest of the run. Repeat this step on every future upgrade run.
 5. Merge the `hooks` object of `memex/hooks/settings-hooks.json` into
    `<repo>/.claude/settings.json`: for each event, add each hook entry whose command is not
    already present, keeping the matcher; never remove or reorder the spoke's own entries; do not
@@ -253,7 +301,8 @@ Upgrade steps (memex-upgrade) — required:
     workspace-trust prompt.
 
 Note for `memex-bootstrap`: seed `memex/hooks/`, `memex/git-hooks/` and the guards as in steps 1–5,
-with an empty `.memex/routing-log.jsonl` and a `.memex/hooks.json` from the example.
+with an empty `.memex/routing-log.jsonl` and a `.memex/hooks.json` from the example, and (since
+3.5.0) the continuity register as in step 4a.
 
 ### 2.7.0 — a fan-out states depth, tier and effort at dispatch  (MINOR)
 Source: DECISIONS.md D33 · generalized from the memex spoke by memex-generalize on 2026-09-10.

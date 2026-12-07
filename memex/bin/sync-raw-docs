@@ -24,7 +24,9 @@
 #           sync       = reconcile local <-> remote (default action)
 #           migrate-local = move legacy machine-level config/baseline into
 #                        .memex/local/ (idempotent; the SessionStart hook runs it)
-#           local-dir  = defaults to "raw-docs" (resolved against the repo root)
+#           local-dir  = defaults to "raw-docs" (resolved against the repo root);
+#                        an explicit one must already exist, so a mistyped verb
+#                        (e.g. "status") stops here instead of syncing a new dir
 #           --resync   = (extra arg) force-reseed the baseline: a UNION with no
 #                        deletions, local (path1) winning conflicts. Auto-run on
 #                        the first sync (or if the baseline is missing).
@@ -63,13 +65,25 @@ case "${1:-}" in
 esac
 local_dir="raw-docs"
 default_dir="$local_dir"
+explicit_dir=0
 # A leading non-flag positional is the local-dir; a flag belongs to extra_args.
-if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then local_dir="$1"; shift; fi
+if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then local_dir="$1"; explicit_dir=1; shift; fi
 extra_args=("$@")   # note: expanded bash-3.2-safe below (macOS ships bash 3.2)
 
 # --- locate repo (needed to find the per-repo config below) ---------------
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
   || die "not inside a git repository (run from within the repo whose raw-docs store to sync)"
+
+# An explicit local-dir must be a non-empty string naming an existing directory. Otherwise
+# an unknown verb would be taken for one and bisynced, created empty, against the remote.
+# Checked before any side effect.
+if [ "$explicit_dir" = 1 ]; then
+  case "$local_dir" in
+    /*) explicit_path="$local_dir" ;;
+    *)  explicit_path="$repo_root/$local_dir" ;;
+  esac
+  { [ -n "$local_dir" ] && [ -d "$explicit_path" ]; } || die "'$local_dir' is neither a verb (sync, migrate-local) nor an existing directory. Usage: sync-raw-docs [sync] [local-dir] [extra rclone args...] | sync-raw-docs migrate-local"
+fi
 
 # --- per-clone machine-local dir (self-ignoring, so no .gitignore edit) ---
 local_dir_path="$repo_root/.memex/local"

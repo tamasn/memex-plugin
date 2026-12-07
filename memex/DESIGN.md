@@ -242,8 +242,9 @@ thread instead of reconstructing it, and it is independent of any node's subject
 (referencing touched nodes by path, not importing their content). Each entry carries a time read
 from the clock, with its zone. It is valuable even when a
 session produces no other artifact. Distinct from the *recording discipline* below, which
-governs deliberate meta-work on the pattern; this governs ordinary content continuity. (See
-DECISIONS.md D16.)
+governs deliberate meta-work on the pattern; this governs ordinary content continuity. It ships
+as a seeded method node, `conversation-register/`, so a spoke has it from bootstrap. (See
+DECISIONS.md D16, D39.)
 
 ## Mechanical enforcement — the protocol is checked, not only stated
 
@@ -268,6 +269,8 @@ hooks**, and prose is kept for what cannot be.
   operator's machine settings. The operator's own guards (fan-out bounds, git safety) are seeded
   alongside as copies refreshed on every upgrade, for the same reason; the memex plugin ships
   them in its `guards/` directory, so seeding needs nothing from the operator's machine.
+  The continuity register's node, the routing-line helper, and an ignore file that keeps the
+  scripts' Python bytecode out of commits are seeded with them.
 - **Configured, not forked.** The scripts are identical in every spoke; per-spoke values (routing
   record path, which top-level folders are not nodes, an index-freshness command, spoke-specific
   reference-code shapes) live in a committed `.memex/hooks.json`. So an upgrade can replace the

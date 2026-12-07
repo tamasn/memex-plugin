@@ -22,11 +22,12 @@ find the entry node, read that node's `CLAUDE.md`, then follow **both axes** tra
 the `parent:` chain upward and follow `reads:`/`writes:` edges — before acting. Load bulky assets
 lazily. Keep this index current when nodes are added or changed.
 
-<!-- Empty at bootstrap. Add one row per node as the repo grows. Group by domain. -->
+<!-- At bootstrap only the seeded continuity register. Add one row per node as the repo grows.
+     Group by domain. -->
 
 | Node | Type | Summary | Keywords |
 |------|------|---------|----------|
-| _(none yet)_ | | | |
+| `conversation-register/` | method | Cross-session continuity register: per-topic logs every session opens or resumes and appends facts, decisions and open questions to | continuity, resume, where were we, last session, register, session log |
 
 ## Agent conduct
 Repo-wide defaults inherited by every node (the top scope). These are the **floor**; a node may
