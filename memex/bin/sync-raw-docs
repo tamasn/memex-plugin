@@ -24,9 +24,12 @@
 #           sync       = reconcile local <-> remote (default action)
 #           migrate-local = move legacy machine-level config/baseline into
 #                        .memex/local/ (idempotent; the SessionStart hook runs it)
-#           local-dir  = defaults to "raw-docs" (resolved against the repo root);
-#                        an explicit one must already exist, so a mistyped verb
-#                        (e.g. "status") stops here instead of syncing a new dir
+#           local-dir  = the store, "raw-docs" (the default), or the legacy
+#                        ".raw-docs" while it exists and "raw-docs" does not
+#                        (migrate-raw-docs-dir syncs it before the rename).
+#                        Nothing else: every dir syncs to the same remote path,
+#                        so another tree would merge into the store, and a
+#                        mistyped verb (e.g. "status") stops here.
 #           --resync   = (extra arg) force-reseed the baseline: a UNION with no
 #                        deletions, local (path1) winning conflicts. Auto-run on
 #                        the first sync (or if the baseline is missing).
@@ -65,6 +68,7 @@ case "${1:-}" in
 esac
 local_dir="raw-docs"
 default_dir="$local_dir"
+legacy_dir=".raw-docs"
 explicit_dir=0
 # A leading non-flag positional is the local-dir; a flag belongs to extra_args.
 if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then local_dir="$1"; explicit_dir=1; shift; fi
@@ -74,15 +78,21 @@ extra_args=("$@")   # note: expanded bash-3.2-safe below (macOS ships bash 3.2)
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
   || die "not inside a git repository (run from within the repo whose raw-docs store to sync)"
 
-# An explicit local-dir must be a non-empty string naming an existing directory. Otherwise
-# an unknown verb would be taken for one and bisynced, created empty, against the remote.
-# Checked before any side effect.
+# An explicit local-dir must name the store. The remote path is the same for every local dir,
+# so any other tree would be merged into the store, with deletes carried both ways. Checked
+# before any side effect.
 if [ "$explicit_dir" = 1 ]; then
+  store_dir=1
   case "$local_dir" in
-    /*) explicit_path="$local_dir" ;;
-    *)  explicit_path="$repo_root/$local_dir" ;;
+    "$default_dir") ;;
+    "$legacy_dir")
+      [ -d "$repo_root/$legacy_dir" ] || store_dir=0
+      if [ "$store_dir" = 1 ] && [ -d "$repo_root/$default_dir" ]; then
+        die "BOTH $legacy_dir/ and $default_dir/ exist — refusing to sync $legacy_dir/ into the store. Merge them by hand."
+      fi ;;
+    *) store_dir=0 ;;
   esac
-  { [ -n "$local_dir" ] && [ -d "$explicit_path" ]; } || die "'$local_dir' is neither a verb (sync, migrate-local) nor an existing directory. Usage: sync-raw-docs [sync] [local-dir] [extra rclone args...] | sync-raw-docs migrate-local"
+  [ "$store_dir" = 1 ] || die "'$local_dir' is neither a verb (sync, migrate-local) nor the store ($default_dir, or the legacy $legacy_dir while it exists). Usage: sync-raw-docs [sync] [local-dir] [extra rclone args...] | sync-raw-docs migrate-local"
 fi
 
 # --- per-clone machine-local dir (self-ignoring, so no .gitignore edit) ---
@@ -169,15 +179,12 @@ esac
 # The store used to be the dot-directory `.raw-docs/` (hidden in vault-style
 # browsers and file managers). Never silently create an empty `raw-docs/` beside it:
 # that would split the store and hand bisync an empty Path1.
-if [ "$local_dir" = "$default_dir" ] && [ ! -d "$repo_root/$default_dir" ] && [ -d "$repo_root/.raw-docs" ]; then
+if [ "$local_dir" = "$default_dir" ] && [ ! -d "$repo_root/$default_dir" ] && [ -d "$repo_root/$legacy_dir" ]; then
   die "found the legacy '.raw-docs/' store but no '$default_dir/'. Run: .memex/bin/migrate-raw-docs-dir"
 fi
 
 # --- resolve paths --------------------------------------------------------
-case "$local_dir" in
-  /*) local_path="$local_dir" ;;
-  *)  local_path="$repo_root/$local_dir" ;;
-esac
+local_path="$repo_root/$local_dir"
 subpath="$(basename "$repo_root")"
 remote_path="${RCLONE_REMOTE%/}/$subpath"
 

@@ -481,12 +481,32 @@ class TestSyncHelperArgs(Base):
             self.assertFalse((self.repo / "status").exists())
             self.assertFalse((self.repo / ".memex/local").exists())
 
-    def test_existing_dir_is_still_a_local_dir(self):
+    def test_a_dir_other_than_the_store_is_refused(self):
+        # Every local dir syncs to the same remote path, so another tree would merge into the store.
         (self.repo / "docs").mkdir()
-        r = self.run_helper("docs")
-        # Parsing passed: it stops at the missing configuration, not at the argument.
-        self.assertEqual(r.returncode, 3, r.stderr)
-        self.assertIn("NOT configured", r.stderr)
+        for args in (["docs"], [str(self.repo / "docs")], ["."], [".raw-docs"]):
+            r = self.run_helper(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("neither a verb", r.stderr)
+            self.assertFalse((self.repo / "docs/.keep").exists())
+            self.assertFalse((self.repo / ".memex/local").exists())
+
+    def test_the_legacy_store_is_refused_beside_the_store(self):
+        (self.repo / ".raw-docs").mkdir()
+        (self.repo / "raw-docs").mkdir()
+        r = self.run_helper(".raw-docs")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Merge them by hand", r.stderr)
+        self.assertFalse((self.repo / ".raw-docs/.keep").exists())
+        self.assertFalse((self.repo / ".memex/local").exists())
+
+    def test_the_store_is_still_a_local_dir(self):
+        (self.repo / ".raw-docs").mkdir()
+        for args in (["raw-docs"], ["sync", ".raw-docs"]):
+            r = self.run_helper(*args)
+            # Parsing passed: it stops at the missing configuration, not at the argument.
+            self.assertEqual(r.returncode, 3, (args, r.stderr))
+            self.assertIn("NOT configured", r.stderr)
 
     def test_migrate_local_still_runs(self):
         r = self.run_helper("migrate-local")

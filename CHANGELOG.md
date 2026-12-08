@@ -2,6 +2,21 @@
 
 What changed in each release of the memex plugin, newest first.
 
+## 0.3.0 — 2026-12-08
+
+Pattern version 3.6.0: `sync-raw-docs` syncs only the raw-document store. Update the plugin, then
+run `/memex:memex-upgrade` in each memex instance that has a raw-document store; an instance
+without one can skip this version.
+
+- `sync-raw-docs` accepts a local directory only when it names the store: `raw-docs`, or the
+  legacy `.raw-docs` while it exists and `raw-docs` does not. Every local directory syncs to the
+  same remote path, so any other directory would have been merged into the store, with deletions
+  carried both ways. Any other directory, an absolute path included, now stops with an error
+  before anything is created or synced. If you synced another directory this way, move what
+  belongs in the store into `raw-docs/` first.
+- When both `.raw-docs/` and `raw-docs/` exist, syncing `.raw-docs` stops and asks you to merge
+  them by hand.
+
 ## 0.2.0 — 2026-12-07
 
 Pattern version 3.5.0: three fixes found while upgrading a real memex instance, plus a bootstrap

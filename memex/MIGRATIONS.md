@@ -40,6 +40,24 @@ because it needs no go-ahead for what it does, though it may ask the user a ques
 
 ## Version log
 
+### 3.6.0 — `sync-raw-docs` syncs only the store  (MINOR)
+Source: DECISIONS.md D40 · decided by the pattern's author on 2026-12-07.
+
+What changed: `.memex/bin/sync-raw-docs` accepts an explicit local-dir only when it names the
+store: `raw-docs`, or the legacy `.raw-docs` while it exists and `raw-docs` does not, which
+`migrate-raw-docs-dir` syncs before renaming it. Any other directory, absolute paths included,
+is refused before any side effect, as an unknown verb is under 3.5.0. New tests cover the change.
+
+External dependencies: none new.
+
+Upgrade steps (memex-upgrade) — optional adoption, recommended for every spoke on 3.5.0 that has
+the raw-document store; a spoke without it skips this version:
+1. Refresh `.memex/bin/sync-raw-docs` and `.memex/hooks/tests/test_memex_hooks.py` from canonical
+   (diff-and-ask as in 3.0.0 step 1).
+2. Run `python3 .memex/hooks/tests/test_memex_hooks.py`; it must pass.
+3. Record adoption in `.memex/version` as `sync-store-only (3.6.0)`, bump the version line to
+   `3.6.0`, commit and push.
+
 ### 3.5.0 — upgrade-run fixes: hook bytecode ignored, the continuity register seeded, `sync-raw-docs` refuses an unknown verb  (MINOR)
 Source: DECISIONS.md D39 · decided by the pattern's author on 2026-12-07, from a spoke's 2.7.0 →
 3.4.0 upgrade.

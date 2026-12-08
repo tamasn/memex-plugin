@@ -23,6 +23,27 @@ rejected.
 
 ---
 
+## D40 — `sync-raw-docs` syncs only the store
+*2026-12-07 · accepted · refines D39*
+
+D39 let any existing directory stand as the helper's local-dir. The remote path is derived from
+the repo alone, so every local dir syncs to the same place, and the helper seeds a baseline with
+`--resync` whenever its working directory holds no listing for any pair.
+
+**Decision:** an explicit local-dir must be `raw-docs`, or the legacy `.raw-docs` while it
+exists and `raw-docs` does not. Anything else is refused before any side effect.
+
+**Why:** a test against a local remote showed the hazard. On a clone with no baseline,
+`sync-raw-docs docs` seeded one with `--resync`, uploading `docs/` to the store's remote and
+copying the remote's files into the working tree. With a pair already synced, deleting in the
+other tree removed the files from the remote, and the next default sync removed them from
+`raw-docs/`. rclone names each listing after both endpoints, so listings never mix; the helper's
+first-run check accepts a listing for any pair, so after another tree's sync the default sync
+stops for want of its own listings until a manual `--resync`.
+
+**Rejected:** (a) *a remote path and working directory per local dir* — builds a feature nobody
+uses; (b) *a per-pair first-run check* — leaves the merge on an explicit `--resync`.
+
 ## D39 — Upgrade-run fixes: hook bytecode stays out of commits, the continuity register is seeded, `sync-raw-docs` refuses an unknown verb
 *2026-12-07 · accepted · completes D34 (seeds the register it enforces); refines D38 and D24*
 
